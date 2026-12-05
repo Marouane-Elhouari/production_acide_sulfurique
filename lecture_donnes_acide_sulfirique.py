@@ -5,8 +5,8 @@ from scipy.stats import qmc
 import clr
 
 DWSIM_PATH = r"C:\Users\pc\AppData\Local\DWSIM"
-FLOWSHEET = r"C:\Users\pc\Desktop\production de l'acide sulfurique\production_de_acide_sulfirique.dwxmz"
-OUTPUT_CSV = r"C:\Users\pc\Desktop\project\data_final.csv"
+FLOWSHEET = r"C:\Users\pc\Desktop\production de l'acide sulfurique\production_de_acide_sulfirique_version_complet.dwxmz"
+OUTPUT_CSV = r"C:\Users\pc\Desktop\production de l'acide sulfurique\data_final.csv"
 N_SAMPLES = 4500
 
 sys.path.append(DWSIM_PATH)
@@ -28,12 +28,13 @@ INPUT_TAGS = {
     "E05": "E-05",
     "water": "W-02",
     "water3": "W-03",
-    "hyd": "RS-HYD",
+    "hyd": "RCONV-4",
+    "hyd2": "RCONV-6",
 }
 OUT_ACID = "ACID-FIN"
 OUT_STACK = "G-14"
 BED_OUTS = ["G-04", "G-06", "G-08", "G-12"]
-DUTY_BLOCKS = ["E-01", "E-02", "E-03", "E-04", "E-05", "E-06"]
+DUTY_BLOCKS = ["E-01", "E-02", "E-03", "E-04", "E-05", "CL-4"]
 COMP_BLOCK = "C-1"
 
 BOUNDS = {
@@ -88,8 +89,10 @@ def obj(sim, tag):
     o = sim.GetFlowsheetSimulationObject(tag)
     if o is None:
         raise RuntimeError(f"Objet '{tag}' introuvable")
+    impl = getattr(o, "__implementation__", None)
+    if impl is not None:
+        return impl
     return o
-
 
 def list_tags(sim):
     out = []
@@ -132,6 +135,7 @@ def set_inputs(sim, x):
                comp={"Oxygen": 0.21 * (1 - h), "Nitrogen": 0.79 * (1 - h), "Water": h})
     comp = obj(sim, INPUT_TAGS["comp"])
     try_set(comp, ["POut"], bar2pa(x["comp_P"]))
+
     try_set(comp, ["AdiabaticEfficiency", "EficienciaAdiabatica", "Eficiencia"], x["comp_eff"])
     for key, name in [("E01", "T_E01"), ("E02", "T_E02"), ("E03", "T_E03"), ("E05", "T_E05")]:
         try_set(obj(sim, INPUT_TAGS[key]), ["OutletTemperature"], C2K(x[name]))
@@ -139,7 +143,7 @@ def set_inputs(sim, x):
     if INPUT_TAGS.get("water3"):
         set_stream(INPUT_TAGS["water3"], sim, molar_kmolh=x["water3_flow"])
     try_set(obj(sim, INPUT_TAGS["hyd"]), ["OutletTemperature"], C2K(x["T_hyd"]))
-
+    try_set(obj(sim, INPUT_TAGS["hyd2"]), ["OutletTemperature"], C2K(x["T_hyd"]))
 
 def solve(interf, sim):
     errs = interf.CalculateFlowsheet2(sim)
@@ -202,6 +206,9 @@ def read_output(sim, x):
         out[f"T_{tag}"] = read_T(sim, tag)
     out["duty_exchangers_kW"] = sum(read_duty(sim, t) for t in DUTY_BLOCKS)
     out["compressor_kW"] = read_duty(sim, COMP_BLOCK)
+    out["T_acid_fin"] = read_T(sim, OUT_ACID)
+    for t in DUTY_BLOCKS + ["RCONV-4", "RCONV-6"]:
+        out[f"Q_{t}"] = read_duty(sim, t)
     return out
 
 
@@ -265,12 +272,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--test", action="store_true")
-    ap.add_argument("--n", type=int, default=N_SAMPLES)
+    ap.add_argument("--n", type=int, default=N_SAMPLES) # modifier le nb de data collecté sans le modifier dans le code
     args = ap.parse_args()
 
     interf = Automation3()
     sim = interf.LoadFlowsheet(FLOWSHEET)
-
+ 
     if args.list:
         print(list_tags(sim))
         return
